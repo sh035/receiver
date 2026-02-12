@@ -1,0 +1,52 @@
+sequenceDiagram
+    participant User
+    participant Sender
+    participant PostgreSQL
+    participant Receiver
+    participant TUS_Server
+    participant MinIO
+
+    %% 1. 전송 트리거 단계
+    Note over User,Receiver: Phase 1: 파일 전송 요청
+    User->>Receiver: POST /api/file/trigger?fileId=1
+    Receiver->>Sender: POST /api/file/send (fileId)
+    Sender-->>Receiver: 200 OK
+    Receiver-->>User: "파일 전송 요청 완료"
+
+    %% 2. TUS 업로드 단계
+    Note over Sender,TUS_Server: Phase 2: TUS 프로토콜 업로드
+    Sender->>PostgreSQL: fileId로 파일 정보 조회
+    PostgreSQL-->>Sender: File 엔티티 (tusUploadId 확인)
+
+    alt 재개 가능 (tusUploadId 존재)
+        Sender->>TUS_Server: HEAD /api/file/upload/{tusUploadId}
+        TUS_Server-->>Sender: Upload-Offset 헤더 (이미 업로드된 바이트)
+        Note over Sender: 중단된 지점부터 재개
+    else 새 업로드
+        Sender->>TUS_Server: POST /api/file/upload (메타데이터)
+        TUS_Server-->>Sender: Upload URL (새 UUID)
+        Sender->>PostgreSQL: tusUploadId 저장
+    end
+
+    loop 청크 단위 전송 (100KB)
+        Sender->>TUS_Server: PATCH /api/file/upload/{id}<br/>(Upload-Offset 헤더 + 청크 데이터)
+        TUS_Server-->>Sender: Upload-Offset 갱신
+        Note over Sender: 진행률 로깅 (X%)
+    end
+
+    %% 3. MinIO 이동 단계
+    Note over TUS_Server,MinIO: Phase 3: 영구 저장소 이동
+    TUS_Server->>TUS_Server: 업로드 완료 확인
+    Receiver->>TUS_Server: getUploadInfo(uploadUrl)
+    TUS_Server-->>Receiver: UploadInfo (완료 상태, 메타데이터)
+
+    Receiver->>TUS_Server: getUploadedBytes(uploadUrl)
+    TUS_Server-->>Receiver: InputStream (파일 데이터)
+
+    Receiver->>MinIO: PUT Object<br/>{date}/{type}/{uploadId}_{filename}
+    MinIO-->>Receiver: 저장 완료
+
+    Receiver->>TUS_Server: deleteUpload(uploadUrl)
+    TUS_Server-->>Receiver: 로컬 임시 파일 삭제
+
+    Note over Receiver,MinIO: 저장 경로 예시:<br/>2026-02-12/images/abc123_photo.jpg
