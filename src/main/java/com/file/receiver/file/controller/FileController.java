@@ -29,11 +29,11 @@ public class FileController {
      * Sender에게 파일 전송 요청
      */
     @PostMapping("/trigger")
-    public ResponseEntity<String> triggerFileSend(@RequestParam Long fileId) {
+    public ResponseEntity<String> triggerFileSend(@ModelAttribute FileReqDTO req) {
 
         webClient.post()
             .uri("/api/file/send")
-            .bodyValue(new FileReqDTO(fileId))
+            .bodyValue(req)
             .retrieve()
             .bodyToMono(String.class)
             .block();

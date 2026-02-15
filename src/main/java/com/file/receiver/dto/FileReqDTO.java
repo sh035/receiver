@@ -10,4 +10,5 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class FileReqDTO {
     private Long fileId;
+    private Long userId;
 }
